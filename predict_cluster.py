@@ -149,7 +149,10 @@ def create_worker_db(db_path: Path) -> sqlite3.Connection:
             bos_url TEXT NOT NULL,
             input_file TEXT,
             similarity REAL,
-            score REAL
+            score REAL,
+            data_id TEXT,
+            text TEXT,
+            image_urls TEXT
         )
     ''')
 
@@ -163,8 +166,8 @@ def insert_samples_batch(conn: sqlite3.Connection, samples: List[dict]):
         return
 
     conn.executemany('''
-        INSERT INTO samples (cluster_id, line_no, bos_url, input_file, similarity, score)
-        VALUES (:cluster_id, :line_no, :bos_url, :input_file, :similarity, :score)
+        INSERT INTO samples (cluster_id, line_no, bos_url, input_file, similarity, score, data_id, text, image_urls)
+        VALUES (:cluster_id, :line_no, :bos_url, :input_file, :similarity, :score, :data_id, :text, :image_urls)
     ''', samples)
 
 
@@ -173,7 +176,7 @@ def insert_samples_batch(conn: sqlite3.Connection, samples: List[dict]):
 def process_file(
     file_path: Path,
     centroids: torch.Tensor,
-    shengmei_dir: Path,
+    shengmei_dir: Optional[Path],
     conn: sqlite3.Connection,
     batch_size: int = 10000,
     device: str = 'cuda',
@@ -195,11 +198,14 @@ def process_file(
     file_name = file_path.name
 
     # 加载对应的score索引（只加载这一个part）
-    logger.info(f"Loading score index for {file_name}...")
-    t0_score = time.time()
-    score_index = load_score_index_for_part(shengmei_dir, file_name)
-    elapsed_score = time.time() - t0_score
-    logger.info(f"  Score index loaded: {len(score_index):,} entries, {elapsed_score:.1f}s")
+    if shengmei_dir is not None:
+        logger.info(f"Loading score index for {file_name}...")
+        t0_score = time.time()
+        score_index = load_score_index_for_part(shengmei_dir, file_name)
+        elapsed_score = time.time() - t0_score
+        logger.info(f"  Score index loaded: {len(score_index):,} entries, {elapsed_score:.1f}s")
+    else:
+        score_index = {}
 
     # 统计
     total_samples = 0
@@ -250,6 +256,9 @@ def process_file(
                 'input_file': meta.get('input_file', ''),
                 'similarity': float(sim),
                 'score': score,
+                'data_id': meta.get('data_id', ''),
+                'text': meta.get('text', ''),
+                'image_urls': meta.get('image_urls', '[]'),
             }
 
             insert_buffer.append(record)
@@ -295,6 +304,9 @@ def process_file(
                     'line_no': data['line_no'],
                     'bos_url': data['bos_url'],
                     'input_file': data.get('input_file', file_name),
+                    'data_id': data.get('data_id', ''),
+                    'text': data.get('text', ''),
+                    'image_urls': json.dumps(data.get('image_urls', []), ensure_ascii=False),
                 }
 
                 batch_embeddings.append(emb_tensor)
@@ -340,10 +352,12 @@ def worker_fn(
     gpu_id: int,
     file_list: List[Path],
     centroids_path: str,
-    shengmei_dir: Path,
+    shengmei_dir: Optional[Path],
     output_dir: Path,
     batch_size: int,
     stats_dir: Path,
+    shared_sample_count=None,
+    shared_file_count=None,
 ):
     """
     Worker进程主函数
@@ -398,6 +412,14 @@ def worker_fn(
         total_no_score += stats['total_no_score']
         for cid, cnt in stats['cluster_counts'].items():
             total_cluster_counts[cid] += cnt
+
+        # 更新共享进度计数器
+        if shared_sample_count is not None:
+            with shared_sample_count.get_lock():
+                shared_sample_count.value += stats['total_samples']
+        if shared_file_count is not None:
+            with shared_file_count.get_lock():
+                shared_file_count.value += 1
 
     # 关闭数据库
     conn.close()
@@ -480,7 +502,10 @@ def merge_worker_dbs(output_dir: Path, stats_dir: Path, n_clusters: int) -> dict
             bos_url TEXT NOT NULL,
             input_file TEXT,
             similarity REAL,
-            score REAL
+            score REAL,
+            data_id TEXT,
+            text TEXT,
+            image_urls TEXT
         )
     ''')
 
@@ -519,8 +544,8 @@ def merge_worker_dbs(output_dir: Path, stats_dir: Path, n_clusters: int) -> dict
         # 使用ATTACH合并
         conn.execute(f"ATTACH DATABASE '{worker_db_path}' AS worker_db")
         conn.execute('''
-            INSERT INTO samples (cluster_id, line_no, bos_url, input_file, similarity, score)
-            SELECT cluster_id, line_no, bos_url, input_file, similarity, score FROM worker_db.samples
+            INSERT INTO samples (cluster_id, line_no, bos_url, input_file, similarity, score, data_id, text, image_urls)
+            SELECT cluster_id, line_no, bos_url, input_file, similarity, score, data_id, text, image_urls FROM worker_db.samples
         ''')
         conn.commit()
         conn.execute("DETACH DATABASE worker_db")
@@ -674,7 +699,7 @@ def merge_worker_dbs(output_dir: Path, stats_dir: Path, n_clusters: int) -> dict
 def main():
     parser = argparse.ArgumentParser(description='Multi-process Cluster Prediction with SQLite output')
     parser.add_argument('--data-dir', '-d', required=True, help='Directory with embedding part-* files')
-    parser.add_argument('--shengmei-dir', '-m', required=True, help='Directory with shengmei part-* files')
+    parser.add_argument('--shengmei-dir', '-m', default=None, help='Directory with shengmei part-* files (optional, scores will be None if not provided)')
     parser.add_argument('--centroids', '-c', required=True, help='Path to centroids.npy')
     parser.add_argument('--output-dir', '-o', required=True, help='Output directory')
     parser.add_argument('--num-workers', '-w', type=int, default=8, help='Number of workers (default: 8)')
@@ -683,7 +708,7 @@ def main():
     args = parser.parse_args()
 
     data_dir = Path(args.data_dir)
-    shengmei_dir = Path(args.shengmei_dir)
+    shengmei_dir = Path(args.shengmei_dir) if args.shengmei_dir else None
     output_dir = Path(args.output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
 
@@ -707,7 +732,7 @@ def main():
     logger.info("Multi-process Cluster Prediction (SQLite version)")
     logger.info("=" * 60)
     logger.info(f"Data dir: {data_dir}")
-    logger.info(f"Shengmei dir: {shengmei_dir}")
+    logger.info(f"Shengmei dir: {shengmei_dir or '(not provided, scores will be None)'}")
     logger.info(f"Centroids: {args.centroids}")
     logger.info(f"Output dir: {output_dir}")
     logger.info(f"Num workers: {args.num_workers}")
@@ -736,6 +761,11 @@ def main():
     logger.info("Starting workers...")
     t0 = time.time()
 
+    # 共享进度计数器
+    shared_sample_count = mp.Value('q', 0)  # long long
+    shared_file_count = mp.Value('i', 0)
+    total_files = len(files)
+
     processes = []
     for worker_id in range(num_workers):
         gpu_id = gpu_ids[worker_id % len(gpu_ids)]
@@ -750,11 +780,35 @@ def main():
                 output_dir,
                 args.batch_size,
                 stats_dir,
+                shared_sample_count,
+                shared_file_count,
             )
         )
         p.start()
         processes.append(p)
         logger.info(f"  Worker {worker_id} started (PID={p.pid}, GPU={gpu_id})")
+
+    # 主进程显示进度条
+    from tqdm import tqdm
+    pbar = tqdm(total=total_files, desc="Predicting", unit="file")
+    last_file_count = 0
+    last_sample_count = 0
+
+    while any(p.is_alive() for p in processes):
+        cur_files = shared_file_count.value
+        cur_samples = shared_sample_count.value
+        if cur_files > last_file_count:
+            pbar.update(cur_files - last_file_count)
+            last_file_count = cur_files
+        pbar.set_postfix(samples=f"{cur_samples:,}", refresh=True)
+        time.sleep(1)
+
+    # 最终更新
+    cur_files = shared_file_count.value
+    if cur_files > last_file_count:
+        pbar.update(cur_files - last_file_count)
+    pbar.set_postfix(samples=f"{shared_sample_count.value:,}", refresh=True)
+    pbar.close()
 
     # 等待所有进程完成
     for p in processes:

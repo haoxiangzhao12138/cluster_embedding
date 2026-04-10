@@ -1,0 +1,22 @@
+# Data & outputs
+data/
+predictions/
+cluster_output/
+thumbnail_cache/
+
+# Logs
+*.log
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+
+# IDE & tools
+.claude/
+.vscode/
+.idea/
+
+# OS
+.DS_Store
+Thumbs.db

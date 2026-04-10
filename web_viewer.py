@@ -46,13 +46,70 @@ SIGLIP_PROCESSOR = None
 SIGLIP_DEVICE = None
 
 
+class BceBosClientWrapper:
+    """baidubce BOS 客户端的包装，兼容 get_bytes(bos_url) 接口"""
+
+    def __init__(self):
+        import os
+        from baidubce.bce_client_configuration import BceClientConfiguration
+        from baidubce.auth.bce_credentials import BceCredentials
+        from baidubce.services.bos.bos_client import BosClient as _BosClient
+
+        ak = os.environ.get('BCE_ACCESS_KEY', os.environ.get('BOS_AK', ''))
+        sk = os.environ.get('BCE_SECRET_KEY', os.environ.get('BOS_SK', ''))
+        endpoint = os.environ.get('BOS_ENDPOINT', 'http://bj.bcebos.com')
+
+        if not ak or not sk:
+            raise ValueError("BOS credentials not found. Set BCE_ACCESS_KEY and BCE_SECRET_KEY env vars.")
+
+        self._config_template = {'ak': ak, 'sk': sk, 'endpoint': endpoint}
+        self._clients = {}  # bucket -> BosClient，按需创建
+
+    def _get_client(self, bucket):
+        if bucket not in self._clients:
+            from baidubce.bce_client_configuration import BceClientConfiguration
+            from baidubce.auth.bce_credentials import BceCredentials
+            from baidubce.services.bos.bos_client import BosClient as _BosClient
+
+            cfg = self._config_template
+            config = BceClientConfiguration(
+                credentials=BceCredentials(cfg['ak'], cfg['sk']),
+                endpoint=cfg['endpoint'],
+            )
+            self._clients[bucket] = _BosClient(config)
+        return self._clients[bucket]
+
+    @staticmethod
+    def _parse_bos_url(bos_url):
+        """解析 bos://bucket/key 格式"""
+        if not bos_url.startswith('bos://'):
+            raise ValueError(f"Invalid bos_url: {bos_url}")
+        path = bos_url[len('bos://'):]
+        bucket, _, key = path.partition('/')
+        return bucket, key
+
+    def get_bytes(self, bos_url, retry=2):
+        """从 BOS 下载文件，返回 bytes"""
+        bucket, key = self._parse_bos_url(bos_url)
+        client = self._get_client(bucket)
+        last_err = None
+        for attempt in range(retry + 1):
+            try:
+                content = client.get_object_as_string(bucket, key)
+                if isinstance(content, str):
+                    return content.encode('latin-1')
+                return content
+            except Exception as e:
+                last_err = e
+        raise last_err
+
+
 def init_bos_client():
     """初始化BOS客户端"""
     global BOS_CLIENT
     try:
-        from bos_client import BosClient
-        BOS_CLIENT = BosClient()
-        logger.info("BOS client initialized successfully")
+        BOS_CLIENT = BceBosClientWrapper()
+        logger.info("BOS client initialized successfully (baidubce)")
     except Exception as e:
         logger.warning(f"Failed to initialize BOS client: {e}")
         logger.warning("Image preview will not be available")
@@ -534,7 +591,7 @@ def get_cluster_samples(cluster_id, limit=100, offset=0, mode='random', score_mi
 
     # 查询
     query = f'''
-        SELECT id, cluster_id, line_no, bos_url, input_file, similarity, score
+        SELECT id, cluster_id, line_no, bos_url, input_file, similarity, score, data_id, text, image_urls
         FROM samples
         WHERE {where_clause}
         ORDER BY {order_by}
@@ -545,6 +602,11 @@ def get_cluster_samples(cluster_id, limit=100, offset=0, mode='random', score_mi
     cursor = conn.execute(query, params)
     samples = []
     for row in cursor:
+        image_urls_raw = row['image_urls']
+        try:
+            image_urls = json.loads(image_urls_raw) if image_urls_raw else []
+        except (json.JSONDecodeError, TypeError):
+            image_urls = []
         samples.append({
             'id': row['id'],
             'cluster_id': row['cluster_id'],
@@ -552,7 +614,10 @@ def get_cluster_samples(cluster_id, limit=100, offset=0, mode='random', score_mi
             'bos_url': row['bos_url'],
             'input_file': row['input_file'],
             'similarity': row['similarity'],
-            'score': row['score']
+            'score': row['score'],
+            'data_id': row['data_id'],
+            'text': row['text'],
+            'image_urls': image_urls,
         })
 
     conn.close()
@@ -798,7 +863,10 @@ def api_sample_detail(sample_id):
         'bos_url': row['bos_url'],
         'input_file': row['input_file'],
         'similarity': row['similarity'],
-        'score': row['score']
+        'score': row['score'],
+        'data_id': row['data_id'],
+        'text': row['text'],
+        'image_urls': json.loads(row['image_urls']) if row['image_urls'] else [],
     }
 
     cluster_id = row['cluster_id']

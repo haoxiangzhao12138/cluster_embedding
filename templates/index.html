@@ -796,14 +796,28 @@
             gap: 12px;
         }
         .cluster-modal-grid .image-cell {
-            aspect-ratio: 1;
             background: #fff;
             border-radius: 8px;
             overflow: hidden;
             cursor: pointer;
             box-shadow: 0 1px 3px rgba(0,0,0,0.1);
+            display: flex;
+            flex-direction: column;
         }
-        .cluster-modal-grid .image-cell img { width: 100%; height: 100%; object-fit: cover; }
+        .cluster-modal-grid .image-cell img { width: 100%; aspect-ratio: 1; object-fit: cover; flex-shrink: 0; }
+        .image-cell-text {
+            padding: 4px 6px;
+            font-size: 11px;
+            color: #555;
+            line-height: 1.3;
+            overflow: hidden;
+            display: -webkit-box;
+            -webkit-line-clamp: 3;
+            -webkit-box-orient: vertical;
+            word-break: break-all;
+            background: #fafafa;
+            border-top: 1px solid #eee;
+        }
         .cluster-modal-footer {
             padding: 15px 25px;
             border-top: 1px solid #e0e0e0;
@@ -1054,6 +1068,10 @@
                     <span class="image-viewer-info-value" id="viewer-position">-</span>
                 </div>
                 <div class="image-viewer-info-row">
+                    <span class="image-viewer-info-label">data_id:</span>
+                    <span class="image-viewer-info-value" id="viewer-data-id">-</span>
+                </div>
+                <div class="image-viewer-info-row">
                     <span class="image-viewer-info-label">分数:</span>
                     <span class="image-viewer-info-value" id="viewer-score">-</span>
                 </div>
@@ -1064,6 +1082,10 @@
                 <div class="image-viewer-info-row">
                     <span class="image-viewer-info-label">BOS URL:</span>
                     <span class="image-viewer-info-value" id="viewer-url">-</span>
+                </div>
+                <div class="image-viewer-info-row">
+                    <span class="image-viewer-info-label">文本:</span>
+                    <span class="image-viewer-info-value" id="viewer-text" style="white-space:pre-wrap;word-break:break-all;max-height:150px;overflow-y:auto;display:block;">-</span>
                 </div>
             </div>
             <div class="image-viewer-hint">按 ← → 键切换 | ESC 关闭</div>
@@ -1249,8 +1271,11 @@
                          data-input-file="${s.input_file || ''}"
                          data-cluster-id="${s.cluster_id || clusterId}"
                          data-similarity="${s.similarity || ''}"
-                         data-score="${s.score || ''}">
+                         data-score="${s.score || ''}"
+                         data-text="${(s.text || '').replace(/"/g, '&quot;')}"
+                         data-data-id="${s.data_id || ''}">
                         <img src="/api/image?url=${encodeURIComponent(s.bos_url)}&size=thumbnail" loading="lazy">
+                        ${s.text ? `<div class="image-cell-text">${s.text.length > 80 ? s.text.substring(0, 80) + '...' : s.text}</div>` : ''}
                     </div>
                 `).join('');
             }
@@ -1377,6 +1402,16 @@
                 document.getElementById('viewer-similarity').textContent =
                     sample.similarity !== null ? sample.similarity.toFixed(4) : '-';
                 document.getElementById('viewer-url').textContent = sample.bos_url;
+
+                // 更新文本信息
+                const textElem = document.getElementById('viewer-text');
+                if (textElem) {
+                    textElem.textContent = sample.text || '-';
+                }
+                const dataIdElem = document.getElementById('viewer-data-id');
+                if (dataIdElem) {
+                    dataIdElem.textContent = sample.data_id || '-';
+                }
 
                 // 更新导航按钮
                 document.getElementById('image-viewer-prev').disabled = !data.prev_available;
@@ -1775,9 +1810,19 @@
             const inputFile = cell.dataset.inputFile || '-';
             const clusterId = cell.dataset.clusterId || '-';
             const similarity = cell.dataset.similarity ? parseFloat(cell.dataset.similarity).toFixed(4) : '-';
+            const text = cell.dataset.text || '';
+            const dataId = cell.dataset.dataId || '-';
 
             document.getElementById('modal-img').src = `/api/image?url=${encodeURIComponent(url)}&size=full`;
             document.getElementById('modal-info').innerHTML = `
+                ${text ? `<div class="modal-info-row" style="margin-bottom:8px;">
+                    <span class="modal-info-label">text:</span>
+                    <span class="modal-info-value" style="white-space:pre-wrap;word-break:break-all;max-height:120px;overflow-y:auto;display:block;">${text}</span>
+                </div>` : ''}
+                <div class="modal-info-row">
+                    <span class="modal-info-label">data_id:</span>
+                    <span class="modal-info-value">${dataId}</span>
+                </div>
                 <div class="modal-info-row">
                     <span class="modal-info-label">bos_url:</span>
                     <span class="modal-info-value">${url}</span>
