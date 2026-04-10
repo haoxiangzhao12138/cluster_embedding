@@ -6,8 +6,10 @@
 set -e
 cd /root/baidu/personal-code/embedding_cluster
 
-export BCE_ACCESS_KEY=${BCE_ACCESS_KEY:?请先设置 BCE_ACCESS_KEY 环境变量}
-export BCE_SECRET_KEY=${BCE_SECRET_KEY:?请先设置 BCE_SECRET_KEY 环境变量}
+# 加载凭证：优先从 .env 读取，也可提前 export 环境变量
+[ -f .env ] && source .env
+export BCE_ACCESS_KEY=${BCE_ACCESS_KEY:?请先设置 BCE_ACCESS_KEY（写入 .env 或 export）}
+export BCE_SECRET_KEY=${BCE_SECRET_KEY:?请先设置 BCE_SECRET_KEY（写入 .env 或 export）}
 export BOS_ENDPOINT=${BOS_ENDPOINT:-http://bj.bcebos.com}
 
 LOG=cluster_pipeline.log

@@ -17,6 +17,7 @@ __pycache__/
 .vscode/
 .idea/
 
-# OS
+# Secrets
+.env
 .DS_Store
 Thumbs.db
