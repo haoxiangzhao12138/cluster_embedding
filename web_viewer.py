@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """
-聚类结果可视化 Web 界面
+聚类结果可视化 Web 界面 - SQLite版本
 
 使用方法：
     python web_viewer.py \
         --centroids ./output/centroids.npy \
         --stats ./output/cluster_stats.json \
-        --predictions ./output/predictions \
+        --database ./output/predictions/clusters.db \
         --port 8080
 
     然后访问: http://localhost:8080
@@ -15,6 +15,7 @@
 import argparse
 import json
 import numpy as np
+import sqlite3
 import base64
 from pathlib import Path
 from io import BytesIO
@@ -32,11 +33,12 @@ CORS(app)
 # 全局变量存储数据
 CENTROIDS = None
 STATS = None
-PREDICTIONS_DIR = None
+DATABASE_PATH = None
 CENTROIDS_2D = None
 CENTROIDS_2D_CACHE = {}  # 缓存不同采样率的2D投影
 BOS_CLIENT = None
 THUMBNAIL_GRID_CACHE_DIR = None  # 缩略图网格缓存目录
+CLUSTER_META_CACHE = {}  # 缓存cluster元数据
 
 # SigLIP2模型相关
 SIGLIP_MODEL = None
@@ -203,9 +205,9 @@ def extract_text_embedding(text):
         raise
 
 
-def load_data(centroids_path, stats_path, predictions_dir):
+def load_data(centroids_path, stats_path, database_path):
     """加载聚类数据"""
-    global CENTROIDS, STATS, PREDICTIONS_DIR
+    global CENTROIDS, STATS, DATABASE_PATH, CLUSTER_META_CACHE
 
     logger.info(f"Loading centroids from {centroids_path}...")
     CENTROIDS = np.load(centroids_path)
@@ -216,11 +218,47 @@ def load_data(centroids_path, stats_path, predictions_dir):
         STATS = json.load(f)
     logger.info(f"Loaded stats for {len(STATS['cluster_sizes'])} clusters")
 
-    PREDICTIONS_DIR = Path(predictions_dir)
-    logger.info(f"Predictions directory: {PREDICTIONS_DIR}")
+    DATABASE_PATH = Path(database_path)
+    logger.info(f"Database path: {DATABASE_PATH}")
+
+    # 预加载cluster_meta到缓存
+    logger.info("Loading cluster metadata to cache...")
+    conn = get_db_connection()
+    cursor = conn.execute('SELECT * FROM cluster_meta')
+    for row in cursor:
+        cluster_id = row[0]
+        CLUSTER_META_CACHE[cluster_id] = {
+            'cluster_id': row[0],
+            'size': row[1],
+            'score_mean': row[2],
+            'score_std': row[3],
+            'score_min': row[4],
+            'score_max': row[5],
+            'score_p1': row[6],
+            'score_p5': row[7],
+            'score_p10': row[8],
+            'score_p25': row[9],
+            'score_p50': row[10],
+            'score_p75': row[11],
+            'score_p90': row[12],
+            'score_p95': row[13],
+            'score_p99': row[14],
+            'topic': row[15],
+            'description': row[16],
+            'tags': json.loads(row[17]) if row[17] else []
+        }
+    conn.close()
+    logger.info(f"Loaded metadata for {len(CLUSTER_META_CACHE)} clusters")
 
 
-def generate_thumbnail_grid(cluster_id, grid_size=9, thumb_size=128):
+def get_db_connection():
+    """获取数据库连接"""
+    conn = sqlite3.connect(str(DATABASE_PATH))
+    conn.row_factory = sqlite3.Row
+    return conn
+
+
+def generate_thumbnail_grid(cluster_id, grid_size=9, thumb_size=256):
     """
     生成单个聚类的缩略图网格
 
@@ -352,6 +390,7 @@ def init_thumbnail_grid_cache(cache_dir, n_clusters_to_generate=None):
             grid_img.save(cache_file, 'JPEG', quality=90)
             return True, cluster_id, None
         except Exception as e:
+            print(e)
             return False, cluster_id, str(e)
 
     # 使用64线程并行生成
@@ -439,58 +478,84 @@ def compute_centroids_2d(method='umap', n_neighbors=15, max_points=5000):
     return result
 
 
-def get_cluster_samples(cluster_id, limit=100, offset=0):
+def get_cluster_samples(cluster_id, limit=100, offset=0, mode='random', score_min=None, score_max=None, percentile=None):
     """
-    获取指定聚类的样本
+    获取指定聚类的样本 (从SQLite读取)
 
     Args:
         cluster_id: 聚类ID
         limit: 返回样本数上限
         offset: 偏移量（分页）
+        mode: 排序模式 'random' | 'score_asc' | 'score_desc' | 'similarity_desc'
+        score_min: 最小分数过滤
+        score_max: 最大分数过滤
+        percentile: 分位数过滤 (如90表示top 10%)
+
+    Returns:
+        samples: 样本列表
     """
-    cluster_dir = PREDICTIONS_DIR / f"cluster_{cluster_id:04d}"
+    conn = get_db_connection()
 
-    if not cluster_dir.exists():
-        return []
+    # 构建WHERE子句
+    where_clauses = ['cluster_id = ?']
+    params = [cluster_id]
 
-    samples = []
+    # 分数过滤
+    if score_min is not None:
+        where_clauses.append('score >= ?')
+        params.append(score_min)
+    if score_max is not None:
+        where_clauses.append('score <= ?')
+        params.append(score_max)
 
-    # 尝试两种文件格式：
-    # 1. 合并后的 data.jsonl
-    # 2. 分片的 part_*.jsonl
-    data_file = cluster_dir / "data.jsonl"
-    if data_file.exists():
-        # 合并格式：单个 data.jsonl 文件
-        files_to_read = [data_file]
+    # 分位数过滤
+    if percentile is not None:
+        # 获取该cluster的分位数阈值
+        meta = CLUSTER_META_CACHE.get(cluster_id)
+        if meta:
+            percentile_key = f'score_p{100-percentile}'
+            if percentile_key in meta and meta[percentile_key] is not None:
+                where_clauses.append('score >= ?')
+                params.append(meta[percentile_key])
+
+    where_clause = ' AND '.join(where_clauses)
+
+    # 构建ORDER BY子句
+    if mode == 'random':
+        order_by = 'RANDOM()'
+    elif mode == 'score_asc':
+        order_by = 'score ASC'
+    elif mode == 'score_desc':
+        order_by = 'score DESC'
+    elif mode == 'similarity_desc':
+        order_by = 'similarity DESC'
     else:
-        # 分片格式：多个 part_*.jsonl 文件
-        files_to_read = sorted(cluster_dir.glob("part_*.jsonl"))
+        order_by = 'id ASC'  # 默认按ID排序
 
-    if not files_to_read:
-        return []
+    # 查询
+    query = f'''
+        SELECT id, cluster_id, line_no, bos_url, input_file, similarity, score
+        FROM samples
+        WHERE {where_clause}
+        ORDER BY {order_by}
+        LIMIT ? OFFSET ?
+    '''
+    params.extend([limit, offset])
 
-    # 跳过前offset个样本
-    skipped = 0
+    cursor = conn.execute(query, params)
+    samples = []
+    for row in cursor:
+        samples.append({
+            'id': row['id'],
+            'cluster_id': row['cluster_id'],
+            'line_no': row['line_no'],
+            'bos_url': row['bos_url'],
+            'input_file': row['input_file'],
+            'similarity': row['similarity'],
+            'score': row['score']
+        })
 
-    for file_path in files_to_read:
-        if len(samples) >= limit:
-            break
-
-        with open(file_path, 'r') as f:
-            for line in f:
-                if skipped < offset:
-                    skipped += 1
-                    continue
-
-                if len(samples) >= limit:
-                    break
-
-                try:
-                    data = json.loads(line.strip())
-                    samples.append(data)
-                except json.JSONDecodeError:
-                    continue
-
+    conn.close()
     return samples
 
 
@@ -506,26 +571,37 @@ def api_stats():
     获取聚类统计信息
 
     Query params:
-        sort: 'id' or 'size' (default: 'id')
-        order: 'asc' or 'desc' (default: 'desc' for size, 'asc' for id)
+        sort: 'id', 'size', or 'score' (default: 'size')
+        order: 'asc' or 'desc' (default: 'desc')
         limit: 返回前N个聚类 (default: all)
     """
     cluster_sizes = STATS['cluster_sizes']
 
-    sort_by = request.args.get('sort', 'id')
-    order = request.args.get('order', 'desc' if sort_by == 'size' else 'asc')
+    sort_by = request.args.get('sort', 'size')
+    order = request.args.get('order', 'desc')
     limit = request.args.get('limit', type=int)
 
-    # 转换为列表
-    clusters = [
-        {'cluster_id': int(k), 'size': v}
-        for k, v in cluster_sizes.items()
-    ]
+    # 构建clusters列表，包含meta信息
+    clusters = []
+    for cluster_id_str, size in cluster_sizes.items():
+        cluster_id = int(cluster_id_str)
+        meta = CLUSTER_META_CACHE.get(cluster_id, {})
+        clusters.append({
+            'cluster_id': cluster_id,
+            'size': size,
+            'score_mean': meta.get('score_mean'),
+            'topic': meta.get('topic', ''),
+            'description': meta.get('description', ''),
+            'tags': meta.get('tags', [])
+        })
 
     # 排序
     if sort_by == 'size':
         clusters.sort(key=lambda x: x['size'], reverse=(order == 'desc'))
-    else:
+    elif sort_by == 'score':
+        # None值放最后
+        clusters.sort(key=lambda x: (x['score_mean'] is None, x['score_mean'] or 0), reverse=(order == 'desc'))
+    else:  # id
         clusters.sort(key=lambda x: x['cluster_id'], reverse=(order == 'desc'))
 
     # 限制数量
@@ -586,13 +662,32 @@ def api_cluster_samples(cluster_id):
     Query params:
         limit: 返回样本数上限 (default: 100)
         offset: 偏移量 (default: 0)
+        mode: random | score_asc | score_desc | similarity_desc (default: random)
+        score_min: 最小分数过滤 (optional)
+        score_max: 最大分数过滤 (optional)
+        percentile: 分位数过滤，如90表示top 10% (optional)
     """
     limit = request.args.get('limit', 100, type=int)
     offset = request.args.get('offset', 0, type=int)
+    mode = request.args.get('mode', 'random')
+    score_min = request.args.get('score_min', type=float)
+    score_max = request.args.get('score_max', type=float)
+    percentile = request.args.get('percentile', type=int)
 
-    samples = get_cluster_samples(cluster_id, limit=limit, offset=offset)
+    samples = get_cluster_samples(
+        cluster_id,
+        limit=limit,
+        offset=offset,
+        mode=mode,
+        score_min=score_min,
+        score_max=score_max,
+        percentile=percentile
+    )
 
     cluster_size = STATS['cluster_sizes'].get(str(cluster_id), 0)
+
+    # 获取cluster元数据
+    meta = CLUSTER_META_CACHE.get(cluster_id, {})
 
     return jsonify({
         'cluster_id': cluster_id,
@@ -600,7 +695,20 @@ def api_cluster_samples(cluster_id):
         'samples': samples,
         'limit': limit,
         'offset': offset,
-        'has_more': (offset + len(samples)) < cluster_size
+        'has_more': (offset + len(samples)) < cluster_size,
+        'meta': {
+            'score_mean': meta.get('score_mean'),
+            'score_min': meta.get('score_min'),
+            'score_max': meta.get('score_max'),
+            'score_p10': meta.get('score_p10'),
+            'score_p25': meta.get('score_p25'),
+            'score_p50': meta.get('score_p50'),
+            'score_p75': meta.get('score_p75'),
+            'score_p90': meta.get('score_p90'),
+            'topic': meta.get('topic', ''),
+            'description': meta.get('description', ''),
+            'tags': meta.get('tags', [])
+        }
     })
 
 
@@ -658,6 +766,148 @@ def api_similar_clusters(cluster_id):
     return jsonify({
         'cluster_id': cluster_id,
         'similar_clusters': similar_clusters
+    })
+
+
+@app.route('/api/sample/<int:sample_id>')
+def api_sample_detail(sample_id):
+    """
+    获取单个样本的详细信息
+
+    Returns:
+        {
+            'sample': {...},
+            'prev_id': int | null,
+            'next_id': int | null
+        }
+    """
+    conn = get_db_connection()
+
+    # 获取当前样本
+    cursor = conn.execute('SELECT * FROM samples WHERE id = ?', (sample_id,))
+    row = cursor.fetchone()
+
+    if not row:
+        conn.close()
+        return jsonify({'error': 'Sample not found'}), 404
+
+    sample = {
+        'id': row['id'],
+        'cluster_id': row['cluster_id'],
+        'line_no': row['line_no'],
+        'bos_url': row['bos_url'],
+        'input_file': row['input_file'],
+        'similarity': row['similarity'],
+        'score': row['score']
+    }
+
+    cluster_id = row['cluster_id']
+
+    # 获取上一张（同cluster，id < current_id 的最大id）
+    cursor = conn.execute('''
+        SELECT id FROM samples
+        WHERE cluster_id = ? AND id < ?
+        ORDER BY id DESC
+        LIMIT 1
+    ''', (cluster_id, sample_id))
+    prev_row = cursor.fetchone()
+    prev_id = prev_row['id'] if prev_row else None
+
+    # 获取下一张（同cluster，id > current_id 的最小id）
+    cursor = conn.execute('''
+        SELECT id FROM samples
+        WHERE cluster_id = ? AND id > ?
+        ORDER BY id ASC
+        LIMIT 1
+    ''', (cluster_id, sample_id))
+    next_row = cursor.fetchone()
+    next_id = next_row['id'] if next_row else None
+
+    conn.close()
+
+    return jsonify({
+        'sample': sample,
+        'prev_id': prev_id,
+        'next_id': next_id
+    })
+
+
+@app.route('/api/sample/navigate')
+def api_sample_navigate():
+    """
+    按位置导航获取样本（支持筛选和排序）
+
+    Query params:
+        cluster_id: 聚类ID
+        position: 位置（0-based）
+        mode: random | score_asc | score_desc | similarity_desc
+        score_min: 最小分数过滤 (optional)
+        score_max: 最大分数过滤 (optional)
+        percentile: 分位数过滤 (optional)
+
+    Returns:
+        {
+            'sample': {...},
+            'position': int,
+            'total': int,
+            'prev_available': bool,
+            'next_available': bool
+        }
+    """
+    cluster_id = request.args.get('cluster_id', type=int)
+    position = request.args.get('position', 0, type=int)
+    mode = request.args.get('mode', 'random')
+    score_min = request.args.get('score_min', type=float)
+    score_max = request.args.get('score_max', type=float)
+    percentile = request.args.get('percentile', type=int)
+
+    if not cluster_id:
+        return jsonify({'error': 'cluster_id is required'}), 400
+
+    # 获取该样本
+    samples = get_cluster_samples(
+        cluster_id,
+        limit=1,
+        offset=position,
+        mode=mode,
+        score_min=score_min,
+        score_max=score_max,
+        percentile=percentile
+    )
+
+    if not samples:
+        return jsonify({'error': 'Sample not found'}), 404
+
+    # 计算总数（需要考虑筛选条件）
+    conn = get_db_connection()
+    where_clauses = ['cluster_id = ?']
+    params = [cluster_id]
+
+    if score_min is not None:
+        where_clauses.append('score >= ?')
+        params.append(score_min)
+    if score_max is not None:
+        where_clauses.append('score <= ?')
+        params.append(score_max)
+    if percentile is not None:
+        meta = CLUSTER_META_CACHE.get(cluster_id)
+        if meta:
+            percentile_key = f'score_p{100-percentile}'
+            if percentile_key in meta and meta[percentile_key] is not None:
+                where_clauses.append('score >= ?')
+                params.append(meta[percentile_key])
+
+    where_clause = ' AND '.join(where_clauses)
+    cursor = conn.execute(f'SELECT COUNT(*) FROM samples WHERE {where_clause}', params)
+    total = cursor.fetchone()[0]
+    conn.close()
+
+    return jsonify({
+        'sample': samples[0],
+        'position': position,
+        'total': total,
+        'prev_available': position > 0,
+        'next_available': position < total - 1
     })
 
 
@@ -922,10 +1172,10 @@ def api_search_by_text():
 
 
 def main():
-    parser = argparse.ArgumentParser(description='Clustering Results Web Viewer')
+    parser = argparse.ArgumentParser(description='Clustering Results Web Viewer (SQLite version)')
     parser.add_argument('--centroids', '-c', required=True, help='Path to centroids.npy')
     parser.add_argument('--stats', '-s', required=True, help='Path to cluster_stats.json')
-    parser.add_argument('--predictions', '-p', required=True, help='Path to predictions directory')
+    parser.add_argument('--database', '-d', required=True, help='Path to clusters.db')
     parser.add_argument('--port', type=int, default=8080, help='Port to run server on')
     parser.add_argument('--host', default='0.0.0.0', help='Host to bind to')
     parser.add_argument('--precompute-2d', nargs='+', type=int, default=[2000, 5000],
@@ -943,12 +1193,12 @@ def main():
     args = parser.parse_args()
 
     logger.info("=" * 60)
-    logger.info("Clustering Results Web Viewer - Initialization")
+    logger.info("Clustering Results Web Viewer - Initialization (SQLite version)")
     logger.info("=" * 60)
 
     # 加载数据
     logger.info("Step 1/5: Loading data...")
-    load_data(args.centroids, args.stats, args.predictions)
+    load_data(args.centroids, args.stats, args.database)
 
     # 初始化BOS客户端（用于图片预览）
     logger.info("Step 2/5: Initializing BOS client...")
@@ -1006,6 +1256,7 @@ def main():
     logger.info(f"Cached 2D projections: {len(CENTROIDS_2D_CACHE)} variants")
     logger.info(f"BOS client: {'Ready' if BOS_CLIENT else 'Not available'}")
     logger.info(f"SigLIP2 model: {'Ready' if SIGLIP_MODEL else 'Not available'}")
+    logger.info(f"Database: {DATABASE_PATH}")
     logger.info("=" * 60)
     logger.info(f"Starting server at http://{args.host}:{args.port}")
     logger.info("=" * 60)

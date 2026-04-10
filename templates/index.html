@@ -1,0 +1,1806 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>聚类结果查看器</title>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            background: #f5f7fa;
+            color: #333;
+            min-height: 100vh;
+        }
+
+        /* Header */
+        .header {
+            background: #fff;
+            padding: 15px 30px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            border-bottom: 1px solid #e0e0e0;
+            box-shadow: 0 1px 3px rgba(0,0,0,0.05);
+        }
+        .header h1 {
+            font-size: 20px;
+            font-weight: 600;
+            color: #1a73e8;
+        }
+        .header-stats {
+            display: flex;
+            gap: 20px;
+            font-size: 13px;
+            color: #666;
+        }
+        .header-stats span { color: #1a73e8; font-weight: 600; }
+
+        /* Main Tabs */
+        .main-tabs {
+            display: flex;
+            background: #fff;
+            border-bottom: 1px solid #e0e0e0;
+            padding: 0 20px;
+        }
+        .main-tab {
+            padding: 15px 25px;
+            cursor: pointer;
+            color: #666;
+            font-size: 14px;
+            font-weight: 500;
+            border-bottom: 2px solid transparent;
+            transition: all 0.2s;
+        }
+        .main-tab:hover { color: #333; }
+        .main-tab.active {
+            color: #1a73e8;
+            border-bottom-color: #1a73e8;
+        }
+
+        /* Tab Content */
+        .tab-content { display: none; height: calc(100vh - 110px); }
+        .tab-content.active { display: flex; }
+
+        /* ========== Tab 1: 聚类浏览 ========== */
+        .browse-center {
+            width: 100%;
+            max-width: 1400px;
+            margin: 0 auto;
+            padding: 30px 40px;
+            overflow-y: auto;
+            height: 100%;
+        }
+        .browse-search-box {
+            margin-bottom: 20px;
+        }
+        .browse-search-box input {
+            width: 100%;
+            padding: 14px 18px;
+            background: #fff;
+            border: 1px solid #e0e0e0;
+            border-radius: 8px;
+            color: #333;
+            font-size: 15px;
+            box-shadow: 0 1px 3px rgba(0,0,0,0.1);
+        }
+        .browse-search-box input:focus {
+            outline: none;
+            border-color: #1a73e8;
+        }
+        .cluster-id-list {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+            gap: 16px;
+        }
+        .cluster-id-chip {
+            padding: 14px 18px;
+            background: #fff;
+            border: 1px solid #e0e0e0;
+            border-radius: 12px;
+            cursor: pointer;
+            font-size: 14px;
+            color: #333;
+            transition: all 0.15s;
+            box-shadow: 0 1px 3px rgba(0,0,0,0.05);
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+            height: 100%;
+        }
+        .cluster-id-chip:hover {
+            background: #e8f0fe;
+            border-color: #1a73e8;
+            transform: translateY(-2px);
+            box-shadow: 0 4px 12px rgba(0,0,0,0.1);
+        }
+        .cluster-id-chip .main-row {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 8px;
+        }
+        .cluster-id-chip .cluster-name {
+            font-weight: 600;
+            color: #1a73e8;
+            font-size: 15px;
+        }
+        .cluster-id-chip .size {
+            color: #888;
+            font-size: 12px;
+            white-space: nowrap;
+        }
+        .cluster-id-chip .score {
+            color: #f59e0b;
+            font-size: 12px;
+            font-weight: 600;
+            white-space: nowrap;
+        }
+        .cluster-id-chip .topic {
+            color: #666;
+            font-size: 12px;
+            line-height: 1.4;
+            display: -webkit-box;
+            -webkit-line-clamp: 2;
+            -webkit-box-orient: vertical;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            min-height: 33px;
+        }
+
+        /* 聚类卡片样式 */
+        .cluster-card {
+            background: #fff;
+            border-radius: 12px;
+            overflow: hidden;
+            cursor: pointer;
+            transition: all 0.2s;
+            box-shadow: 0 1px 3px rgba(0,0,0,0.1);
+        }
+        .cluster-card:hover {
+            transform: translateY(-4px);
+            box-shadow: 0 8px 24px rgba(0,0,0,0.15);
+        }
+        .cluster-card .thumb {
+            width: 100%;
+            aspect-ratio: 1;
+            object-fit: cover;
+            background: #f0f0f0;
+        }
+        .cluster-card .info {
+            padding: 10px 12px;
+            border-top: 1px solid #f0f0f0;
+        }
+        .cluster-card .info .name {
+            font-weight: 600;
+            color: #333;
+            font-size: 13px;
+        }
+        .cluster-card .info .count {
+            font-size: 11px;
+            color: #888;
+            margin-top: 2px;
+        }
+
+        .browse-main {
+            flex: 1;
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+            background: #fff;
+        }
+        .browse-header {
+            padding: 15px 20px;
+            background: #fff;
+            border-bottom: 1px solid #e0e0e0;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+        .browse-header h2 { font-size: 16px; font-weight: 500; color: #333; }
+        .similar-tags { display: flex; gap: 8px; flex-wrap: wrap; }
+        .similar-tag {
+            background: #f5f7fa;
+            padding: 5px 12px;
+            border-radius: 16px;
+            font-size: 12px;
+            cursor: pointer;
+            border: 1px solid #e0e0e0;
+            transition: all 0.15s;
+        }
+        .similar-tag:hover { background: #e8f0fe; border-color: #1a73e8; }
+        .similar-tag .score { color: #1a73e8; margin-left: 5px; }
+
+        .image-grid {
+            flex: 1;
+            display: grid;
+            grid-template-columns: repeat(4, 1fr);
+            gap: 12px;
+            padding: 20px;
+            overflow-y: auto;
+            align-content: start;
+            background: #f5f7fa;
+        }
+        .image-cell {
+            aspect-ratio: 1;
+            background: #fff;
+            border-radius: 8px;
+            overflow: hidden;
+            cursor: pointer;
+            transition: transform 0.15s, box-shadow 0.15s;
+            box-shadow: 0 1px 3px rgba(0,0,0,0.1);
+            position: relative;
+        }
+        .image-cell:hover {
+            transform: scale(1.05);
+            box-shadow: 0 4px 12px rgba(0,0,0,0.15);
+            z-index: 10;
+        }
+        .image-cell img { width: 100%; height: 100%; object-fit: cover; }
+
+        .pagination {
+            padding: 15px 20px;
+            background: #fff;
+            border-top: 1px solid #e0e0e0;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            gap: 15px;
+        }
+        .pagination button {
+            padding: 8px 20px;
+            background: #1a73e8;
+            border: none;
+            border-radius: 6px;
+            color: #fff;
+            cursor: pointer;
+            font-weight: 500;
+            transition: background 0.15s;
+        }
+        .pagination button:hover:not(:disabled) { background: #1557b0; }
+        .pagination button:disabled { opacity: 0.4; cursor: not-allowed; }
+        .pagination .info { color: #666; font-size: 13px; }
+
+        /* ========== Tab 2: 2D 可视化 ========== */
+        .viz-container { width: 100%; height: 100%; position: relative; }
+        .viz-main {
+            width: 100%;
+            height: 100%;
+            display: flex;
+            flex-direction: column;
+            background: #fff;
+        }
+        .viz-toolbar {
+            padding: 12px 20px;
+            background: #f5f7fa;
+            border-bottom: 1px solid #e0e0e0;
+            display: flex;
+            gap: 10px;
+            align-items: center;
+        }
+        .viz-toolbar select {
+            padding: 8px 12px;
+            background: #fff;
+            border: 1px solid #e0e0e0;
+            border-radius: 6px;
+            color: #333;
+            font-size: 13px;
+        }
+        #scatter-canvas { flex: 1; width: 100%; }
+        .viz-popup {
+            display: none;
+            position: absolute;
+            top: 0; left: 0;
+            width: 100%; height: 100%;
+            background: rgba(0,0,0,0.4);
+            justify-content: center;
+            align-items: center;
+            z-index: 100;
+        }
+        .viz-popup.show { display: flex; }
+        .viz-popup-content {
+            background: #fff;
+            border-radius: 12px;
+            padding: 64px;
+            width: 896px;
+            text-align: center;
+            box-shadow: 0 8px 32px rgba(0,0,0,0.2);
+            position: relative;
+        }
+        .viz-popup-close {
+            position: absolute;
+            top: 10px; right: 12px;
+            background: none;
+            border: none;
+            font-size: 20px;
+            color: #999;
+            cursor: pointer;
+        }
+        .viz-popup-close:hover { color: #333; }
+        .viz-popup-content h4 {
+            margin-bottom: 12px;
+            color: #333;
+            font-size: 16px;
+        }
+        .viz-popup-content img {
+            width: 100%;
+            border-radius: 8px;
+            box-shadow: 0 2px 8px rgba(0,0,0,0.1);
+        }
+
+        /* ========== Tab 3: 搜索 ========== */
+        .search-container {
+            width: 100%;
+            max-width: 1000px;
+            margin: 0 auto;
+            padding: 30px;
+            overflow-y: auto;
+        }
+        .search-box {
+            background: #fff;
+            border-radius: 12px;
+            padding: 25px;
+            margin-bottom: 25px;
+            box-shadow: 0 1px 3px rgba(0,0,0,0.1);
+        }
+        .search-type-tabs { display: flex; gap: 10px; margin-bottom: 20px; }
+        .search-type-tab {
+            padding: 10px 24px;
+            background: #f5f7fa;
+            border: 1px solid #e0e0e0;
+            border-radius: 8px;
+            color: #666;
+            cursor: pointer;
+            font-size: 14px;
+            font-weight: 500;
+            transition: all 0.15s;
+        }
+        .search-type-tab.active {
+            background: #1a73e8;
+            color: #fff;
+            border-color: #1a73e8;
+        }
+        .search-input-group { margin-bottom: 15px; }
+        .search-input-group textarea {
+            width: 100%;
+            padding: 14px;
+            background: #f5f7fa;
+            border: 1px solid #e0e0e0;
+            border-radius: 8px;
+            color: #333;
+            font-size: 14px;
+            resize: vertical;
+            min-height: 80px;
+        }
+        .search-input-group textarea:focus {
+            outline: none;
+            border-color: #1a73e8;
+            background: #fff;
+        }
+        .file-upload-area {
+            border: 2px dashed #e0e0e0;
+            border-radius: 12px;
+            padding: 40px;
+            text-align: center;
+            cursor: pointer;
+            transition: all 0.15s;
+            background: #f5f7fa;
+        }
+        .file-upload-area:hover { border-color: #1a73e8; background: #e8f0fe; }
+        .file-upload-area input { display: none; }
+        .file-upload-area .icon { font-size: 48px; margin-bottom: 10px; }
+        .file-upload-area .text { color: #666; }
+        .file-upload-area .preview {
+            max-width: 200px;
+            max-height: 200px;
+            margin: 15px auto 0;
+            border-radius: 8px;
+            box-shadow: 0 2px 8px rgba(0,0,0,0.1);
+        }
+        .search-btn {
+            width: 100%;
+            padding: 14px;
+            background: #1a73e8;
+            border: none;
+            border-radius: 8px;
+            color: #fff;
+            font-size: 15px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: background 0.15s;
+        }
+        .search-btn:hover { background: #1557b0; }
+        .search-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+
+        /* 搜索结果 - 3x3 网格 */
+        .search-results-grid {
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: 20px;
+        }
+        .search-result-card {
+            background: #fff;
+            border-radius: 12px;
+            overflow: hidden;
+            cursor: pointer;
+            transition: all 0.2s;
+            box-shadow: 0 1px 3px rgba(0,0,0,0.1);
+        }
+        .search-result-card:hover {
+            transform: translateY(-4px);
+            box-shadow: 0 8px 24px rgba(0,0,0,0.15);
+        }
+        .search-result-card .thumb {
+            width: 100%;
+            aspect-ratio: 1;
+            object-fit: cover;
+        }
+        .search-result-card .info {
+            padding: 12px 15px;
+            border-top: 1px solid #f0f0f0;
+        }
+        .search-result-card .info .name {
+            font-weight: 600;
+            color: #333;
+            margin-bottom: 4px;
+        }
+        .search-result-card .info .meta {
+            display: flex;
+            justify-content: space-between;
+            font-size: 12px;
+            color: #666;
+        }
+        .search-result-card .info .score { color: #1a73e8; font-weight: 600; }
+
+        /* ========== Tab 4: 统计 ========== */
+        .stats-container {
+            width: 100%;
+            padding: 30px;
+            overflow-y: auto;
+            background: #f5f7fa;
+        }
+        .stats-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+            gap: 20px;
+            margin-bottom: 30px;
+        }
+        .stat-card {
+            background: #fff;
+            border-radius: 12px;
+            padding: 20px;
+            text-align: center;
+            box-shadow: 0 1px 3px rgba(0,0,0,0.1);
+        }
+        .stat-card .value {
+            font-size: 32px;
+            font-weight: 700;
+            color: #1a73e8;
+            margin-bottom: 5px;
+        }
+        .stat-card .label { font-size: 13px; color: #666; }
+        .chart-container {
+            background: #fff;
+            border-radius: 12px;
+            padding: 25px;
+            box-shadow: 0 1px 3px rgba(0,0,0,0.1);
+        }
+        .chart-container h3 {
+            font-size: 16px;
+            margin-bottom: 20px;
+            color: #333;
+            font-weight: 600;
+        }
+
+        /* ========== Modal: 图片预览 ========== */
+        .modal {
+            display: none;
+            position: fixed;
+            top: 0; left: 0;
+            width: 100%; height: 100%;
+            background: rgba(0,0,0,0.85);
+            z-index: 2000;
+            justify-content: center;
+            align-items: center;
+            flex-direction: column;
+            gap: 15px;
+        }
+        .modal.show { display: flex; }
+        .modal > img {
+            max-width: 85%;
+            max-height: 75%;
+            border-radius: 8px;
+            box-shadow: 0 8px 32px rgba(0,0,0,0.3);
+        }
+        .modal-info {
+            background: rgba(255,255,255,0.95);
+            padding: 15px 25px;
+            border-radius: 8px;
+            font-size: 13px;
+            color: #333;
+            max-width: 85%;
+            word-break: break-all;
+        }
+        .modal-info-row {
+            display: flex;
+            margin-bottom: 6px;
+        }
+        .modal-info-row:last-child { margin-bottom: 0; }
+        .modal-info-label {
+            color: #666;
+            min-width: 90px;
+            font-weight: 500;
+        }
+        .modal-info-value {
+            color: #1a73e8;
+            flex: 1;
+        }
+        .modal-close {
+            position: absolute;
+            top: 20px; right: 30px;
+            font-size: 36px;
+            color: #fff;
+            cursor: pointer;
+            opacity: 0.8;
+            transition: opacity 0.15s;
+        }
+        .modal-close:hover { opacity: 1; }
+
+        /* ========== Modal: 图片浏览器 ========== */
+        .image-viewer-modal {
+            display: none;
+            position: fixed;
+            top: 0; left: 0;
+            width: 100%; height: 100%;
+            background: rgba(0,0,0,0.95);
+            z-index: 3000;
+            justify-content: center;
+            align-items: center;
+        }
+        .image-viewer-modal.show { display: flex; }
+        .image-viewer-container {
+            width: 90%;
+            max-width: 1200px;
+            height: 85vh;
+            display: flex;
+            flex-direction: column;
+            gap: 15px;
+        }
+        .image-viewer-main {
+            flex: 1;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            position: relative;
+        }
+        .image-viewer-main img {
+            max-width: 100%;
+            max-height: 100%;
+            object-fit: contain;
+            border-radius: 8px;
+            box-shadow: 0 8px 32px rgba(0,0,0,0.5);
+        }
+        .image-viewer-nav {
+            position: absolute;
+            top: 50%;
+            transform: translateY(-50%);
+            width: 50px;
+            height: 50px;
+            background: rgba(255,255,255,0.9);
+            border: none;
+            border-radius: 50%;
+            font-size: 24px;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            transition: background 0.2s;
+        }
+        .image-viewer-nav:hover { background: rgba(255,255,255,1); }
+        .image-viewer-nav:disabled {
+            opacity: 0.3;
+            cursor: not-allowed;
+        }
+        .image-viewer-nav.prev { left: 20px; }
+        .image-viewer-nav.next { right: 20px; }
+        .image-viewer-close {
+            position: absolute;
+            top: 15px;
+            right: 15px;
+            width: 40px;
+            height: 40px;
+            background: rgba(255,255,255,0.9);
+            border: none;
+            border-radius: 50%;
+            font-size: 24px;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            transition: background 0.2s;
+        }
+        .image-viewer-close:hover { background: rgba(255,255,255,1); }
+        .image-viewer-info {
+            background: rgba(255,255,255,0.95);
+            padding: 15px 20px;
+            border-radius: 8px;
+            font-size: 13px;
+            color: #333;
+        }
+        .image-viewer-info-row {
+            display: flex;
+            margin-bottom: 6px;
+            gap: 10px;
+        }
+        .image-viewer-info-row:last-child { margin-bottom: 0; }
+        .image-viewer-info-label {
+            color: #666;
+            min-width: 90px;
+            font-weight: 500;
+        }
+        .image-viewer-info-value {
+            color: #1a73e8;
+            flex: 1;
+            word-break: break-all;
+        }
+        .image-viewer-hint {
+            text-align: center;
+            color: rgba(255,255,255,0.7);
+            font-size: 12px;
+        }
+
+        /* ========== Modal: 聚类详情弹窗 ========== */
+        .cluster-modal {
+            display: none;
+            position: fixed;
+            top: 0; left: 0;
+            width: 100%; height: 100%;
+            background: rgba(0,0,0,0.5);
+            z-index: 1001;
+            justify-content: center;
+            align-items: center;
+        }
+        .cluster-modal.show { display: flex; }
+        .cluster-modal-content {
+            background: #fff;
+            border-radius: 16px;
+            width: 90%;
+            max-width: 900px;
+            height: 80vh;
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+            box-shadow: 0 16px 48px rgba(0,0,0,0.2);
+        }
+        .cluster-modal-header {
+            padding: 20px 25px;
+            border-bottom: 1px solid #e0e0e0;
+            display: flex;
+            flex-direction: column;
+            gap: 12px;
+        }
+        .cluster-modal-header-row {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+        .cluster-modal-header h3 { font-size: 18px; color: #333; margin: 0; }
+        .cluster-modal-header .meta-info {
+            font-size: 12px;
+            color: #666;
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+        }
+        .cluster-modal-header .meta-info-row {
+            display: flex;
+            gap: 15px;
+            flex-wrap: wrap;
+        }
+        .cluster-modal-header .meta-info span {
+            display: flex;
+            gap: 5px;
+        }
+        .cluster-modal-header .meta-info .label { color: #999; }
+        .cluster-modal-header .meta-info .value { color: #1a73e8; font-weight: 600; }
+        .cluster-modal-header .meta-tags {
+            display: flex;
+            gap: 6px;
+            flex-wrap: wrap;
+        }
+        .tag-chip {
+            background: #e8f0fe;
+            color: #1a73e8;
+            padding: 3px 8px;
+            border-radius: 12px;
+            font-size: 11px;
+            font-weight: 500;
+        }
+        .cluster-modal-header .close-btn {
+            width: 36px; height: 36px;
+            border-radius: 50%;
+            background: #f5f7fa;
+            border: none;
+            font-size: 20px;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            transition: background 0.15s;
+        }
+        .cluster-modal-header .close-btn:hover { background: #e0e0e0; }
+
+        /* 筛选控件 */
+        .cluster-modal-filters {
+            padding: 15px 25px;
+            background: #fff;
+            border-bottom: 1px solid #e0e0e0;
+            display: flex;
+            gap: 10px;
+            flex-wrap: wrap;
+            align-items: center;
+        }
+        .filter-group {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+        }
+        .filter-group label {
+            font-size: 12px;
+            color: #666;
+            white-space: nowrap;
+        }
+        .filter-group select,
+        .filter-group input[type="number"] {
+            padding: 6px 10px;
+            background: #f5f7fa;
+            border: 1px solid #e0e0e0;
+            border-radius: 6px;
+            font-size: 12px;
+            color: #333;
+        }
+        .filter-group input[type="number"] {
+            width: 70px;
+        }
+        .filter-apply-btn {
+            padding: 6px 16px;
+            background: #1a73e8;
+            border: none;
+            border-radius: 6px;
+            color: #fff;
+            font-size: 12px;
+            cursor: pointer;
+            transition: background 0.15s;
+        }
+        .filter-apply-btn:hover { background: #1557b0; }
+        .cluster-modal-similar {
+            padding: 12px 25px;
+            background: #f5f7fa;
+            border-bottom: 1px solid #e0e0e0;
+            display: flex;
+            gap: 8px;
+            flex-wrap: wrap;
+            align-items: center;
+        }
+        .cluster-modal-similar span { font-size: 12px; color: #666; margin-right: 5px; }
+        .cluster-modal-body {
+            flex: 1;
+            overflow-y: auto;
+            padding: 20px;
+            background: #f5f7fa;
+        }
+        .cluster-modal-grid {
+            display: grid;
+            grid-template-columns: repeat(5, 1fr);
+            gap: 12px;
+        }
+        .cluster-modal-grid .image-cell {
+            aspect-ratio: 1;
+            background: #fff;
+            border-radius: 8px;
+            overflow: hidden;
+            cursor: pointer;
+            box-shadow: 0 1px 3px rgba(0,0,0,0.1);
+        }
+        .cluster-modal-grid .image-cell img { width: 100%; height: 100%; object-fit: cover; }
+        .cluster-modal-footer {
+            padding: 15px 25px;
+            border-top: 1px solid #e0e0e0;
+            display: flex;
+            justify-content: center;
+            gap: 15px;
+            align-items: center;
+            background: #fff;
+        }
+
+        /* ========== Utils ========== */
+        .loading {
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 200px;
+            color: #999;
+        }
+        .loading::after {
+            content: '';
+            width: 24px; height: 24px;
+            border: 3px solid #e0e0e0;
+            border-top-color: #1a73e8;
+            border-radius: 50%;
+            animation: spin 0.8s linear infinite;
+            margin-left: 10px;
+        }
+        @keyframes spin { to { transform: rotate(360deg); } }
+        .empty {
+            text-align: center;
+            padding: 60px 20px;
+            color: #999;
+        }
+        .btn {
+            padding: 8px 20px;
+            background: #1a73e8;
+            border: none;
+            border-radius: 6px;
+            color: #fff;
+            cursor: pointer;
+            font-weight: 500;
+            transition: background 0.15s;
+        }
+        .btn:hover:not(:disabled) { background: #1557b0; }
+        .btn:disabled { opacity: 0.4; cursor: not-allowed; }
+    </style>
+</head>
+<body>
+    <!-- Header -->
+    <div class="header">
+        <h1>聚类结果查看器</h1>
+        <div class="header-stats">
+            聚类: <span id="stat-clusters">-</span> &nbsp;|&nbsp;
+            样本: <span id="stat-samples">-</span>
+        </div>
+    </div>
+
+    <!-- Main Tabs -->
+    <div class="main-tabs">
+        <div class="main-tab active" data-tab="browse">聚类浏览</div>
+        <div class="main-tab" data-tab="viz">2D 可视化</div>
+        <div class="main-tab" data-tab="search">搜索</div>
+        <div class="main-tab" data-tab="stats">统计</div>
+    </div>
+
+    <!-- Tab 1: 聚类浏览 -->
+    <div class="tab-content active" id="tab-browse">
+        <div class="browse-center">
+            <div class="browse-search-box">
+                <input type="text" id="cluster-filter" placeholder="搜索聚类 ID、主题、描述或标签...">
+            </div>
+            <div style="background: #fff; padding: 16px 20px; border-radius: 12px; margin-bottom: 20px; box-shadow: 0 1px 3px rgba(0,0,0,0.05);">
+                <div class="cluster-modal-filters" style="margin-bottom: 0; padding: 0;">
+                    <div class="filter-group">
+                        <label>排序:</label>
+                        <select id="browse-sort">
+                            <option value="id_asc">ID 升序</option>
+                            <option value="size_desc" selected>大小降序</option>
+                            <option value="size_asc">大小升序</option>
+                            <option value="score_desc">平均分降序</option>
+                            <option value="score_asc">平均分升序</option>
+                        </select>
+                    </div>
+                    <div class="filter-group">
+                        <label>平均分范围:</label>
+                        <input type="number" id="browse-score-min" placeholder="最小" step="0.1" style="width: 80px;">
+                        <span>~</span>
+                        <input type="number" id="browse-score-max" placeholder="最大" step="0.1" style="width: 80px;">
+                    </div>
+                    <button class="filter-apply-btn" id="browse-filter-apply">应用筛选</button>
+                </div>
+            </div>
+            <div class="cluster-id-list" id="cluster-list"></div>
+        </div>
+    </div>
+
+    <!-- Tab 2: 2D 可视化 -->
+    <div class="tab-content" id="tab-viz">
+        <div class="viz-container">
+            <div class="viz-main">
+                <div class="viz-toolbar">
+                    <select id="viz-method">
+                        <option value="umap">UMAP</option>
+                        <option value="tsne">t-SNE</option>
+                    </select>
+                    <select id="viz-points">
+                        <option value="1000">1,000 点</option>
+                        <option value="2000" selected>2,000 点</option>
+                        <option value="5000">5,000 点</option>
+                    </select>
+                    <button class="btn" id="viz-refresh">刷新</button>
+                </div>
+                <canvas id="scatter-canvas"></canvas>
+            </div>
+        </div>
+        <!-- 点击点后的弹窗 -->
+        <div class="viz-popup" id="viz-popup">
+            <div class="viz-popup-content">
+                <button class="viz-popup-close" id="viz-popup-close">&times;</button>
+                <h4 id="viz-popup-title">Cluster 0</h4>
+                <img id="viz-popup-img" src="" alt="">
+                <button class="btn" id="viz-popup-detail" style="width:100%;margin-top:12px;">查看详情</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Tab 3: 搜索 -->
+    <div class="tab-content" id="tab-search">
+        <div class="search-container">
+            <div class="search-box">
+                <div class="search-type-tabs">
+                    <button class="search-type-tab active" data-type="text">文本搜索</button>
+                    <button class="search-type-tab" data-type="image">图片搜索</button>
+                </div>
+                <div class="search-input-group" id="text-input-group">
+                    <textarea id="search-text" placeholder="输入描述文本，如: a photo of a cat"></textarea>
+                </div>
+                <div class="search-input-group" id="image-input-group" style="display:none;">
+                    <div class="file-upload-area" id="file-upload-area">
+                        <input type="file" id="search-file" accept="image/*">
+                        <div class="icon">📁</div>
+                        <div class="text">点击或拖拽上传图片</div>
+                        <img class="preview" id="upload-preview" style="display:none;">
+                    </div>
+                </div>
+                <button class="search-btn" id="search-btn">搜索</button>
+            </div>
+            <div class="search-results-grid" id="search-results-grid"></div>
+        </div>
+    </div>
+
+    <!-- Tab 4: 统计 -->
+    <div class="tab-content" id="tab-stats">
+        <div class="stats-container">
+            <div class="stats-grid" id="stats-grid"></div>
+            <div class="chart-container">
+                <h3>各聚类样本数量</h3>
+                <canvas id="dist-chart"></canvas>
+            </div>
+        </div>
+    </div>
+
+    <!-- Image Preview Modal -->
+    <div class="modal" id="modal">
+        <span class="modal-close">&times;</span>
+        <img id="modal-img" src="">
+        <div class="modal-info" id="modal-info"></div>
+    </div>
+
+    <!-- Cluster Detail Modal (for search results) -->
+    <div class="cluster-modal" id="cluster-modal">
+        <div class="cluster-modal-content">
+            <div class="cluster-modal-header">
+                <div class="cluster-modal-header-row">
+                    <div style="flex: 1;">
+                        <h3 id="cluster-modal-title">Cluster 0</h3>
+                        <div class="meta-info" id="cluster-modal-meta">
+                            <div class="meta-info-row">
+                                <span><span class="label">平均分:</span><span class="value" id="meta-score-mean">-</span></span>
+                                <span><span class="label">分数范围:</span><span class="value" id="meta-score-range">-</span></span>
+                                <span><span class="label">主题:</span><span class="value" id="meta-topic">-</span></span>
+                            </div>
+                            <div class="meta-info-row">
+                                <span><span class="label">描述:</span><span class="value" id="meta-description" style="max-width: 500px;">-</span></span>
+                            </div>
+                            <div class="meta-info-row">
+                                <span class="label">标签:</span>
+                                <div class="meta-tags" id="meta-tags">-</div>
+                            </div>
+                        </div>
+                    </div>
+                    <button class="close-btn" id="cluster-modal-close">&times;</button>
+                </div>
+            </div>
+            <div class="cluster-modal-filters">
+                <div class="filter-group">
+                    <label>排序:</label>
+                    <select id="filter-mode">
+                        <option value="random">随机</option>
+                        <option value="score_desc">分数降序</option>
+                        <option value="score_asc">分数升序</option>
+                        <option value="similarity_desc">相似度降序</option>
+                    </select>
+                </div>
+                <div class="filter-group">
+                    <label>分数范围:</label>
+                    <input type="number" id="filter-score-min" placeholder="最小" step="0.1">
+                    <span>~</span>
+                    <input type="number" id="filter-score-max" placeholder="最大" step="0.1">
+                </div>
+                <div class="filter-group">
+                    <label>分位:</label>
+                    <select id="filter-percentile">
+                        <option value="">全部</option>
+                        <option value="90">Top 10%</option>
+                        <option value="75">Top 25%</option>
+                        <option value="50">Top 50%</option>
+                    </select>
+                </div>
+                <button class="filter-apply-btn" id="filter-apply">应用筛选</button>
+            </div>
+            <div class="cluster-modal-similar" id="cluster-modal-similar">
+                <span>相似聚类:</span>
+            </div>
+            <div class="cluster-modal-body">
+                <div class="cluster-modal-grid" id="cluster-modal-grid"></div>
+            </div>
+            <div class="cluster-modal-footer">
+                <button class="btn" id="modal-prev">上一页</button>
+                <span class="info" id="modal-page-info">第 1 页</span>
+                <button class="btn" id="modal-next">下一页</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Image Viewer Modal -->
+    <div class="image-viewer-modal" id="image-viewer-modal">
+        <div class="image-viewer-container">
+            <div class="image-viewer-main">
+                <button class="image-viewer-close" id="image-viewer-close">&times;</button>
+                <button class="image-viewer-nav prev" id="image-viewer-prev">←</button>
+                <img id="image-viewer-img" src="" alt="">
+                <button class="image-viewer-nav next" id="image-viewer-next">→</button>
+            </div>
+            <div class="image-viewer-info" id="image-viewer-info">
+                <div class="image-viewer-info-row">
+                    <span class="image-viewer-info-label">位置:</span>
+                    <span class="image-viewer-info-value" id="viewer-position">-</span>
+                </div>
+                <div class="image-viewer-info-row">
+                    <span class="image-viewer-info-label">分数:</span>
+                    <span class="image-viewer-info-value" id="viewer-score">-</span>
+                </div>
+                <div class="image-viewer-info-row">
+                    <span class="image-viewer-info-label">相似度:</span>
+                    <span class="image-viewer-info-value" id="viewer-similarity">-</span>
+                </div>
+                <div class="image-viewer-info-row">
+                    <span class="image-viewer-info-label">BOS URL:</span>
+                    <span class="image-viewer-info-value" id="viewer-url">-</span>
+                </div>
+            </div>
+            <div class="image-viewer-hint">按 ← → 键切换 | ESC 关闭</div>
+        </div>
+    </div>
+
+    <script>
+        // ==================== 全局状态 ====================
+        const state = {
+            clusters: [],
+            displayedClusters: 0,
+            clusterPageSize: 100,
+            pageSize: 25,
+            scatterChart: null,
+            scatterData: null,
+            distChart: null,
+            // Modal state
+            modalCluster: null,
+            modalPage: 0,
+            modalFilters: {
+                mode: 'random',
+                score_min: null,
+                score_max: null,
+                percentile: null
+            },
+            // Image viewer state
+            viewerPosition: 0,
+            viewerTotal: 0,
+            // Viz popup state
+            vizPopupCluster: null
+        };
+
+        // ==================== 初始化 ====================
+        document.addEventListener('DOMContentLoaded', async () => {
+            await loadGlobalStats();
+            setupEventListeners();
+        });
+
+        // ==================== API 调用 ====================
+        async function loadGlobalStats() {
+            const resp = await fetch('/api/stats?sort=size&order=desc');
+            const data = await resp.json();
+            document.getElementById('stat-clusters').textContent = data.n_clusters.toLocaleString();
+            document.getElementById('stat-samples').textContent = data.n_samples.toLocaleString();
+
+            // 存储完整的cluster信息
+            state.clusters = data.clusters.map(c => ({
+                cluster_id: c.cluster_id,
+                size: c.size,
+                score_mean: c.score_mean,
+                topic: c.topic || '',
+                description: c.description || '',
+                tags: c.tags || []
+            }));
+
+            applyBrowseFilters();
+        }
+
+        function applyBrowseFilters() {
+            const searchQuery = document.getElementById('cluster-filter').value.trim().toLowerCase();
+            const sortBy = document.getElementById('browse-sort').value;
+            const scoreMin = parseFloat(document.getElementById('browse-score-min').value);
+            const scoreMax = parseFloat(document.getElementById('browse-score-max').value);
+
+            // 筛选
+            let filtered = state.clusters.filter(c => {
+                // 搜索过滤（ID、主题、描述、tags）
+                if (searchQuery) {
+                    const matchId = c.cluster_id.toString().includes(searchQuery);
+                    const matchTopic = c.topic.toLowerCase().includes(searchQuery);
+                    const matchDesc = c.description.toLowerCase().includes(searchQuery);
+                    const matchTags = c.tags.some(tag => tag.toLowerCase().includes(searchQuery));
+                    if (!matchId && !matchTopic && !matchDesc && !matchTags) return false;
+                }
+
+                // 平均分过滤
+                if (!isNaN(scoreMin) && (c.score_mean === null || c.score_mean < scoreMin)) return false;
+                if (!isNaN(scoreMax) && (c.score_mean === null || c.score_mean > scoreMax)) return false;
+
+                return true;
+            });
+
+            // 排序
+            filtered.sort((a, b) => {
+                switch (sortBy) {
+                    case 'id_asc': return a.cluster_id - b.cluster_id;
+                    case 'size_desc': return b.size - a.size;
+                    case 'size_asc': return a.size - b.size;
+                    case 'score_desc':
+                        if (a.score_mean === null) return 1;
+                        if (b.score_mean === null) return -1;
+                        return b.score_mean - a.score_mean;
+                    case 'score_asc':
+                        if (a.score_mean === null) return 1;
+                        if (b.score_mean === null) return -1;
+                        return a.score_mean - b.score_mean;
+                    default: return 0;
+                }
+            });
+
+            renderClusterList(filtered);
+        }
+
+        // Modal 版本的加载函数
+        async function loadModalClusterSamples(clusterId, page = 0, applyFilters = false) {
+            state.modalCluster = clusterId;
+            state.modalPage = page;
+
+            if (!applyFilters) {
+                // 重置筛选器
+                document.getElementById('filter-mode').value = 'random';
+                document.getElementById('filter-score-min').value = '';
+                document.getElementById('filter-score-max').value = '';
+                document.getElementById('filter-percentile').value = '';
+                state.modalFilters = {
+                    mode: 'random',
+                    score_min: null,
+                    score_max: null,
+                    percentile: null
+                };
+            }
+
+            const offset = page * state.pageSize;
+            document.getElementById('cluster-modal-grid').innerHTML = '<div class="loading" style="grid-column:1/-1;">加载中</div>';
+            document.getElementById('cluster-modal-title').textContent = `Cluster ${clusterId}`;
+
+            // 构建查询参数
+            const params = new URLSearchParams({
+                limit: state.pageSize,
+                offset: offset,
+                mode: state.modalFilters.mode
+            });
+
+            if (state.modalFilters.score_min !== null) params.append('score_min', state.modalFilters.score_min);
+            if (state.modalFilters.score_max !== null) params.append('score_max', state.modalFilters.score_max);
+            if (state.modalFilters.percentile !== null) params.append('percentile', state.modalFilters.percentile);
+
+            const [samplesResp, similarResp] = await Promise.all([
+                fetch(`/api/cluster/${clusterId}?${params}`),
+                fetch(`/api/similar_clusters/${clusterId}?top_k=8`)
+            ]);
+
+            const samples = await samplesResp.json();
+            const similar = await similarResp.json();
+
+            // 更新元数据
+            if (samples.meta) {
+                const meta = samples.meta;
+                document.getElementById('meta-score-mean').textContent =
+                    meta.score_mean !== null ? meta.score_mean.toFixed(2) : '-';
+                document.getElementById('meta-score-range').textContent =
+                    (meta.score_min !== null && meta.score_max !== null) ?
+                    `${meta.score_min.toFixed(1)} ~ ${meta.score_max.toFixed(1)}` : '-';
+                document.getElementById('meta-topic').textContent = meta.topic || '-';
+
+                // 显示描述
+                const descElem = document.getElementById('meta-description');
+                if (descElem) {
+                    descElem.textContent = meta.description || '-';
+                }
+
+                // 显示tags
+                const tagsElem = document.getElementById('meta-tags');
+                if (tagsElem && meta.tags && meta.tags.length > 0) {
+                    tagsElem.innerHTML = meta.tags.map(tag =>
+                        `<span class="tag-chip">${tag}</span>`
+                    ).join('');
+                } else if (tagsElem) {
+                    tagsElem.textContent = '-';
+                }
+            }
+
+            const grid = document.getElementById('cluster-modal-grid');
+            if (samples.samples.length === 0) {
+                grid.innerHTML = '<div class="empty" style="grid-column:1/-1;">该聚类没有样本</div>';
+            } else {
+                grid.innerHTML = samples.samples.map((s, idx) => `
+                    <div class="image-cell"
+                         data-position="${offset + idx}"
+                         data-id="${s.id || ''}"
+                         data-url="${encodeURIComponent(s.bos_url)}"
+                         data-line-no="${s.line_no || ''}"
+                         data-input-file="${s.input_file || ''}"
+                         data-cluster-id="${s.cluster_id || clusterId}"
+                         data-similarity="${s.similarity || ''}"
+                         data-score="${s.score || ''}">
+                        <img src="/api/image?url=${encodeURIComponent(s.bos_url)}&size=thumbnail" loading="lazy">
+                    </div>
+                `).join('');
+            }
+
+            const similarDiv = document.getElementById('cluster-modal-similar');
+            if (similar.similar_clusters?.length) {
+                similarDiv.innerHTML = '<span>相似聚类:</span>' + similar.similar_clusters.map(s => `
+                    <div class="similar-tag" data-id="${s.cluster_id}">
+                        #${s.cluster_id} <span class="score">${(s.similarity*100).toFixed(1)}%</span>
+                    </div>
+                `).join('');
+            } else {
+                similarDiv.innerHTML = '<span>相似聚类:</span><span style="color:#999;">无</span>';
+            }
+
+            const totalPages = Math.ceil(samples.total_size / state.pageSize);
+            document.getElementById('modal-prev').disabled = page === 0;
+            document.getElementById('modal-next').disabled = !samples.has_more;
+            document.getElementById('modal-page-info').textContent =
+                `第 ${page + 1} / ${totalPages} 页 (共 ${samples.total_size.toLocaleString()} 张)`;
+        }
+
+        async function loadScatterData() {
+            const method = document.getElementById('viz-method').value;
+            const maxPoints = document.getElementById('viz-points').value;
+            const resp = await fetch(`/api/centroids_2d?method=${method}&max_points=${maxPoints}`);
+            const data = await resp.json();
+            state.scatterData = data;
+            renderScatterChart(data);
+        }
+
+        async function loadDistribution() {
+            const resp = await fetch('/api/stats?sort=size&order=desc');
+            const data = await resp.json();
+
+            // 统计卡片
+            const sizes = data.clusters.map(c => c.size);
+            const mean = sizes.reduce((a,b) => a+b, 0) / sizes.length;
+            const sortedSizes = [...sizes].sort((a,b) => a-b);
+            const median = sortedSizes[Math.floor(sortedSizes.length/2)];
+
+            document.getElementById('stats-grid').innerHTML = `
+                <div class="stat-card"><div class="value">${data.n_clusters.toLocaleString()}</div><div class="label">聚类总数</div></div>
+                <div class="stat-card"><div class="value">${data.n_samples.toLocaleString()}</div><div class="label">样本总数</div></div>
+                <div class="stat-card"><div class="value">${mean.toFixed(0)}</div><div class="label">平均大小</div></div>
+                <div class="stat-card"><div class="value">${median}</div><div class="label">中位数</div></div>
+                <div class="stat-card"><div class="value">${Math.min(...sizes)}</div><div class="label">最小</div></div>
+                <div class="stat-card"><div class="value">${Math.max(...sizes).toLocaleString()}</div><div class="label">最大</div></div>
+            `;
+
+            // 每个簇一个柱子
+            renderDistChart(data.clusters);
+        }
+
+        async function searchByText(text) {
+            const resp = await fetch('/api/search_by_text?top_k=9', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({text})
+            });
+            return await resp.json();
+        }
+
+        async function searchByImage(file) {
+            const formData = new FormData();
+            formData.append('image', file);
+            const resp = await fetch('/api/search_by_image?top_k=9', {
+                method: 'POST',
+                body: formData
+            });
+            return await resp.json();
+        }
+
+        // ========== 图片浏览器相关 ==========
+        async function openImageViewer(cell) {
+            const position = parseInt(cell.dataset.position);
+            const clusterId = parseInt(cell.dataset.clusterId);
+
+            state.viewerPosition = position;
+            state.modalCluster = clusterId;
+
+            // 显示浏览器
+            document.getElementById('image-viewer-modal').classList.add('show');
+
+            // 加载当前图片
+            await loadImageAtPosition(position);
+        }
+
+        async function loadImageAtPosition(position) {
+            // 构建查询参数 - 使用当前的筛选条件
+            const params = new URLSearchParams({
+                cluster_id: state.modalCluster,
+                position: position,
+                mode: state.modalFilters.mode
+            });
+
+            if (state.modalFilters.score_min !== null) params.append('score_min', state.modalFilters.score_min);
+            if (state.modalFilters.score_max !== null) params.append('score_max', state.modalFilters.score_max);
+            if (state.modalFilters.percentile !== null) params.append('percentile', state.modalFilters.percentile);
+
+            try {
+                const resp = await fetch(`/api/sample/navigate?${params}`);
+                const data = await resp.json();
+
+                if (data.error) {
+                    console.error('Failed to load sample:', data.error);
+                    return;
+                }
+
+                state.viewerPosition = data.position;
+                state.viewerTotal = data.total;
+
+                const sample = data.sample;
+
+                // 更新图片
+                document.getElementById('image-viewer-img').src =
+                    `/api/image?url=${encodeURIComponent(sample.bos_url)}&size=full`;
+
+                // 更新信息
+                document.getElementById('viewer-position').textContent =
+                    `${data.position + 1} / ${data.total}`;
+                document.getElementById('viewer-score').textContent =
+                    sample.score !== null ? sample.score.toFixed(3) : '-';
+                document.getElementById('viewer-similarity').textContent =
+                    sample.similarity !== null ? sample.similarity.toFixed(4) : '-';
+                document.getElementById('viewer-url').textContent = sample.bos_url;
+
+                // 更新导航按钮
+                document.getElementById('image-viewer-prev').disabled = !data.prev_available;
+                document.getElementById('image-viewer-next').disabled = !data.next_available;
+            } catch (error) {
+                console.error('Error loading image:', error);
+            }
+        }
+
+        async function navigateImageViewer(direction) {
+            const newPosition = state.viewerPosition + direction;
+            await loadImageAtPosition(newPosition);
+        }
+
+        // ==================== 渲染函数 ====================
+        function renderClusterList(clusters, reset = true) {
+            const list = document.getElementById('cluster-list');
+
+            if (reset) {
+                state.displayedClusters = 0;
+                list.innerHTML = '';
+            }
+
+            // 计算本次要渲染的范围
+            const start = state.displayedClusters;
+            const end = Math.min(start + state.clusterPageSize, clusters.length);
+
+            // 渲染这批聚类（卡片样式）
+            const fragment = document.createDocumentFragment();
+            for (let i = start; i < end; i++) {
+                const c = clusters[i];
+                const div = document.createElement('div');
+                div.className = 'cluster-id-chip';
+                div.dataset.id = c.cluster_id;
+
+                const scoreText = c.score_mean !== null ? `⭐ ${c.score_mean.toFixed(2)}` : '';
+                const topicText = c.topic ? c.topic : '无主题';
+
+                div.innerHTML = `
+                    <div class="main-row">
+                        <div style="display: flex; align-items: baseline; gap: 6px;">
+                            <span class="cluster-name">#${c.cluster_id}</span>
+                            <span class="size">${c.size.toLocaleString()}张</span>
+                        </div>
+                        ${scoreText ? `<span class="score">${scoreText}</span>` : ''}
+                    </div>
+                    <div class="topic">${topicText}</div>
+                `;
+                fragment.appendChild(div);
+            }
+
+            // 移除旧的"加载更多"按钮
+            const oldBtn = list.querySelector('.load-more-btn');
+            if (oldBtn) oldBtn.remove();
+
+            list.appendChild(fragment);
+            state.displayedClusters = end;
+
+            // 如果还有更多，添加"加载更多"按钮
+            if (end < clusters.length) {
+                const btn = document.createElement('button');
+                btn.className = 'load-more-btn';
+                btn.style.cssText = 'grid-column: 1 / -1; margin-top: 15px; padding: 14px; background: #fff; border: 1px solid #e0e0e0; border-radius: 8px; color: #1a73e8; cursor: pointer; font-size: 14px; font-weight: 500; transition: all 0.15s;';
+                btn.textContent = `加载更多 (已显示 ${end} / ${clusters.length})`;
+                btn.onmouseover = () => btn.style.background = '#e8f0fe';
+                btn.onmouseout = () => btn.style.background = '#fff';
+                btn.onclick = () => renderClusterList(clusters, false);
+                list.appendChild(btn);
+            }
+        }
+
+        function renderScatterChart(data) {
+            const ctx = document.getElementById('scatter-canvas').getContext('2d');
+            if (state.scatterChart) state.scatterChart.destroy();
+
+            const maxSize = Math.max(...data.points.map(p => p.size));
+            const points = data.points.map(p => ({
+                x: p.x, y: p.y,
+                cluster_id: p.cluster_id,
+                size: p.size,
+                r: 4 + (p.size / maxSize) * 12
+            }));
+
+            state.scatterChart = new Chart(ctx, {
+                type: 'scatter',
+                data: {
+                    datasets: [{
+                        data: points,
+                        backgroundColor: points.map(p =>
+                            `rgba(26, 115, 232, ${0.3 + (p.size / maxSize) * 0.7})`
+                        ),
+                        pointRadius: points.map(p => p.r)
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    plugins: { legend: { display: false } },
+                    scales: {
+                        x: { grid: { color: '#e0e0e0' }, ticks: { color: '#999' } },
+                        y: { grid: { color: '#e0e0e0' }, ticks: { color: '#999' } }
+                    },
+                    onClick: (e, elements) => {
+                        if (elements.length > 0) {
+                            const idx = elements[0].index;
+                            const point = data.points[idx];
+                            showVizPopup(point.cluster_id, point.size);
+                        }
+                    }
+                }
+            });
+        }
+
+        function showVizPopup(clusterId, size) {
+            // 直接打开cluster详情弹窗，不显示缩略图
+            document.getElementById('cluster-modal').classList.add('show');
+            loadModalClusterSamples(clusterId);
+        }
+
+        function renderDistChart(clusters) {
+            const ctx = document.getElementById('dist-chart').getContext('2d');
+            if (state.distChart) state.distChart.destroy();
+
+            // 每个簇一个柱子
+            const labels = clusters.map(c => `#${c.cluster_id}`);
+            const sizes = clusters.map(c => c.size);
+
+            state.distChart = new Chart(ctx, {
+                type: 'bar',
+                data: {
+                    labels: labels,
+                    datasets: [{
+                        data: sizes,
+                        backgroundColor: 'rgba(26, 115, 232, 0.7)',
+                        borderColor: 'rgba(26, 115, 232, 1)',
+                        borderWidth: 1
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    plugins: { legend: { display: false } },
+                    scales: {
+                        x: {
+                            grid: { display: false },
+                            ticks: {
+                                color: '#666',
+                                maxRotation: 90,
+                                minRotation: 45,
+                                font: { size: 9 },
+                                autoSkip: true,
+                                maxTicksLimit: 100
+                            }
+                        },
+                        y: { grid: { color: '#e0e0e0' }, ticks: { color: '#666' } }
+                    }
+                }
+            });
+        }
+
+        function renderSearchResults(results) {
+            const grid = document.getElementById('search-results-grid');
+            if (!results.top_clusters?.length) {
+                grid.innerHTML = '<div class="empty" style="grid-column:1/-1;">未找到结果</div>';
+                return;
+            }
+
+            grid.innerHTML = results.top_clusters.map(c => `
+                <div class="search-result-card" data-id="${c.cluster_id}">
+                    <img class="thumb" src="/api/cluster_grid/${c.cluster_id}" alt="">
+                    <div class="info">
+                        <div class="name">Cluster ${c.cluster_id}</div>
+                        <div class="meta">
+                            <span>${c.size.toLocaleString()} 张</span>
+                            <span class="score">${(c.similarity * 100).toFixed(1)}%</span>
+                        </div>
+                    </div>
+                </div>
+            `).join('');
+        }
+
+        // ==================== 事件处理 ====================
+        function setupEventListeners() {
+            // Tab 切换
+            document.querySelectorAll('.main-tab').forEach(tab => {
+                tab.addEventListener('click', () => {
+                    document.querySelectorAll('.main-tab').forEach(t => t.classList.remove('active'));
+                    document.querySelectorAll('.tab-content').forEach(c => c.classList.remove('active'));
+                    tab.classList.add('active');
+                    document.getElementById(`tab-${tab.dataset.tab}`).classList.add('active');
+
+                    if (tab.dataset.tab === 'viz' && !state.scatterData) loadScatterData();
+                    if (tab.dataset.tab === 'stats' && !state.distChart) loadDistribution();
+                });
+            });
+
+            // 聚类列表点击 - 打开弹窗
+            document.getElementById('cluster-list').addEventListener('click', e => {
+                const chip = e.target.closest('.cluster-id-chip');
+                if (chip) {
+                    const clusterId = parseInt(chip.dataset.id);
+                    document.getElementById('cluster-modal').classList.add('show');
+                    loadModalClusterSamples(clusterId);
+                }
+            });
+
+            // 聚类过滤
+            document.getElementById('cluster-filter').addEventListener('input', e => {
+                applyBrowseFilters();
+            });
+
+            // 聚类浏览排序和筛选
+            document.getElementById('browse-sort').addEventListener('change', applyBrowseFilters);
+            document.getElementById('browse-filter-apply').addEventListener('click', applyBrowseFilters);
+
+            // Modal 关闭
+            document.getElementById('modal').addEventListener('click', e => {
+                if (e.target.classList.contains('modal') || e.target.classList.contains('modal-close')) {
+                    document.getElementById('modal').classList.remove('show');
+                }
+            });
+
+            // 可视化刷新
+            document.getElementById('viz-refresh').addEventListener('click', loadScatterData);
+
+            // 可视化弹窗关闭
+            document.getElementById('viz-popup-close').addEventListener('click', () => {
+                document.getElementById('viz-popup').classList.remove('show');
+            });
+            document.getElementById('viz-popup').addEventListener('click', e => {
+                if (e.target.id === 'viz-popup') {
+                    document.getElementById('viz-popup').classList.remove('show');
+                }
+            });
+
+            // 可视化弹窗查看详情
+            document.getElementById('viz-popup-detail').addEventListener('click', () => {
+                document.getElementById('viz-popup').classList.remove('show');
+                goToCluster(state.vizPopupCluster);
+            });
+
+            // 搜索类型切换
+            document.querySelectorAll('.search-type-tab').forEach(tab => {
+                tab.addEventListener('click', () => {
+                    document.querySelectorAll('.search-type-tab').forEach(t => t.classList.remove('active'));
+                    tab.classList.add('active');
+                    const type = tab.dataset.type;
+                    document.getElementById('text-input-group').style.display = type === 'text' ? 'block' : 'none';
+                    document.getElementById('image-input-group').style.display = type === 'image' ? 'block' : 'none';
+                });
+            });
+
+            // 文件上传
+            const fileArea = document.getElementById('file-upload-area');
+            const fileInput = document.getElementById('search-file');
+            fileArea.addEventListener('click', () => fileInput.click());
+            fileInput.addEventListener('change', e => {
+                const file = e.target.files[0];
+                if (file) {
+                    const preview = document.getElementById('upload-preview');
+                    preview.src = URL.createObjectURL(file);
+                    preview.style.display = 'block';
+                }
+            });
+
+            // 搜索按钮
+            document.getElementById('search-btn').addEventListener('click', async () => {
+                const btn = document.getElementById('search-btn');
+                const isText = document.querySelector('.search-type-tab.active').dataset.type === 'text';
+
+                btn.disabled = true;
+                btn.textContent = '搜索中...';
+
+                try {
+                    let results;
+                    if (isText) {
+                        const text = document.getElementById('search-text').value;
+                        if (!text.trim()) { alert('请输入搜索文本'); return; }
+                        results = await searchByText(text);
+                    } else {
+                        const file = document.getElementById('search-file').files[0];
+                        if (!file) { alert('请上传图片'); return; }
+                        results = await searchByImage(file);
+                    }
+
+                    if (results.error) {
+                        alert('搜索失败: ' + results.error);
+                    } else {
+                        renderSearchResults(results);
+                    }
+                } finally {
+                    btn.disabled = false;
+                    btn.textContent = '搜索';
+                }
+            });
+
+            // 搜索结果点击 - 打开弹窗
+            document.getElementById('search-results-grid').addEventListener('click', e => {
+                const card = e.target.closest('.search-result-card');
+                if (card) {
+                    const clusterId = parseInt(card.dataset.id);
+                    document.getElementById('cluster-modal').classList.add('show');
+                    loadModalClusterSamples(clusterId);
+                }
+            });
+
+            // 聚类弹窗关闭
+            document.getElementById('cluster-modal-close').addEventListener('click', () => {
+                document.getElementById('cluster-modal').classList.remove('show');
+            });
+            document.getElementById('cluster-modal').addEventListener('click', e => {
+                if (e.target.classList.contains('cluster-modal')) {
+                    document.getElementById('cluster-modal').classList.remove('show');
+                }
+            });
+
+            // 弹窗内相似聚类点击
+            document.getElementById('cluster-modal-similar').addEventListener('click', e => {
+                const tag = e.target.closest('.similar-tag');
+                if (tag) loadModalClusterSamples(parseInt(tag.dataset.id));
+            });
+
+            // 弹窗内分页（保持筛选条件）
+            document.getElementById('modal-prev').addEventListener('click', () => {
+                if (state.modalPage > 0) loadModalClusterSamples(state.modalCluster, state.modalPage - 1, true);
+            });
+            document.getElementById('modal-next').addEventListener('click', () => {
+                loadModalClusterSamples(state.modalCluster, state.modalPage + 1, true);
+            });
+
+            // 弹窗内图片点击预览
+            document.getElementById('cluster-modal-grid').addEventListener('click', e => {
+                const cell = e.target.closest('.image-cell');
+                if (cell) openImageViewer(cell);
+            });
+
+            // 筛选应用
+            document.getElementById('filter-apply').addEventListener('click', () => {
+                state.modalFilters.mode = document.getElementById('filter-mode').value;
+
+                const scoreMin = document.getElementById('filter-score-min').value;
+                const scoreMax = document.getElementById('filter-score-max').value;
+                const percentile = document.getElementById('filter-percentile').value;
+
+                state.modalFilters.score_min = scoreMin ? parseFloat(scoreMin) : null;
+                state.modalFilters.score_max = scoreMax ? parseFloat(scoreMax) : null;
+                state.modalFilters.percentile = percentile ? parseInt(percentile) : null;
+
+                // 重新加载第一页，保持筛选条件
+                loadModalClusterSamples(state.modalCluster, 0, true);
+            });
+
+            // 图片浏览器控制
+            document.getElementById('image-viewer-close').addEventListener('click', () => {
+                document.getElementById('image-viewer-modal').classList.remove('show');
+            });
+            document.getElementById('image-viewer-modal').addEventListener('click', e => {
+                if (e.target.classList.contains('image-viewer-modal')) {
+                    document.getElementById('image-viewer-modal').classList.remove('show');
+                }
+            });
+            document.getElementById('image-viewer-prev').addEventListener('click', () => {
+                navigateImageViewer(-1);
+            });
+            document.getElementById('image-viewer-next').addEventListener('click', () => {
+                navigateImageViewer(1);
+            });
+
+            // ESC 关闭所有弹窗，← → 导航图片
+            document.addEventListener('keydown', e => {
+                if (e.key === 'Escape') {
+                    document.getElementById('modal').classList.remove('show');
+                    document.getElementById('cluster-modal').classList.remove('show');
+                    document.getElementById('image-viewer-modal').classList.remove('show');
+                } else if (e.key === 'ArrowLeft' && document.getElementById('image-viewer-modal').classList.contains('show')) {
+                    if (!document.getElementById('image-viewer-prev').disabled) {
+                        navigateImageViewer(-1);
+                    }
+                } else if (e.key === 'ArrowRight' && document.getElementById('image-viewer-modal').classList.contains('show')) {
+                    if (!document.getElementById('image-viewer-next').disabled) {
+                        navigateImageViewer(1);
+                    }
+                }
+            });
+        }
+
+        // 跳转到聚类详情（从可视化tab等）
+        function goToCluster(clusterId) {
+            document.getElementById('cluster-modal').classList.add('show');
+            loadModalClusterSamples(clusterId);
+        }
+
+        // 显示图片预览弹窗（带元数据）
+        function showImageModal(cell) {
+            const url = decodeURIComponent(cell.dataset.url);
+            const lineNo = cell.dataset.lineNo || '-';
+            const inputFile = cell.dataset.inputFile || '-';
+            const clusterId = cell.dataset.clusterId || '-';
+            const similarity = cell.dataset.similarity ? parseFloat(cell.dataset.similarity).toFixed(4) : '-';
+
+            document.getElementById('modal-img').src = `/api/image?url=${encodeURIComponent(url)}&size=full`;
+            document.getElementById('modal-info').innerHTML = `
+                <div class="modal-info-row">
+                    <span class="modal-info-label">bos_url:</span>
+                    <span class="modal-info-value">${url}</span>
+                </div>
+                <div class="modal-info-row">
+                    <span class="modal-info-label">line_no:</span>
+                    <span class="modal-info-value">${lineNo}</span>
+                </div>
+                <div class="modal-info-row">
+                    <span class="modal-info-label">input_file:</span>
+                    <span class="modal-info-value">${inputFile}</span>
+                </div>
+                <div class="modal-info-row">
+                    <span class="modal-info-label">cluster_id:</span>
+                    <span class="modal-info-value">${clusterId}</span>
+                </div>
+                <div class="modal-info-row">
+                    <span class="modal-info-label">similarity:</span>
+                    <span class="modal-info-value">${similarity}</span>
+                </div>
+            `;
+            document.getElementById('modal').classList.add('show');
+        }
+    </script>
+</body>
+</html>
